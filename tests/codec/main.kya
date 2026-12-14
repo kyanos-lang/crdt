@@ -1,0 +1,102 @@
+//! Codec golden vectors for text ops and snapshots.
+mod std;
+mod crdt;
+
+import crdt::codec::decode_op;
+import crdt::codec::decode_snapshot;
+import crdt::codec::encode_op;
+import crdt::codec::encode_snapshot;
+import crdt::id::actor_id;
+import crdt::text::text_delete;
+import crdt::text::text_insert;
+import crdt::text::text_new;
+import crdt::text::text_value;
+import std::io::println;
+import std::str::clone;
+import std::str::contains;
+
+fn fail(msg: &str) {
+    println(clone(msg) + "_fail");
+    abort();
+}
+
+fn expect(ok: bool, label: &str) {
+    if !ok {
+        fail(label);
+    }
+    println(clone(label) + "_ok");
+}
+
+fn main() -> void {
+    match actor_id("coder") {
+        Err(_) => {
+            fail("actor");
+        }
+        Ok(actor) => {
+            let mut doc = text_new(actor);
+            match text_insert(&mut doc, 0usize, "Z") {
+                Err(_) => {
+                    fail("ins");
+                }
+                Ok(ops) => {
+                    let raw = encode_op(ops.get(0));
+                    expect(contains(raw.as_str(), "\"k\":\"ins\""), "op_kind");
+                    expect(contains(raw.as_str(), "\"ch\":\"Z\""), "op_ch");
+                    match decode_op(raw.as_str()) {
+                        Err(_) => {
+                            fail("decode_op");
+                        }
+                        Ok(op2) => {
+                            expect(op2.ch.as_str() == "Z", "round_ch");
+                        }
+                    };
+                    match text_delete(&mut doc, 0usize, 1usize) {
+                        Err(_) => {
+                            fail("del");
+                        }
+                        Ok(dops) => {
+                            let draw = encode_op(dops.get(0));
+                            expect(contains(draw.as_str(), "\"k\":\"del\""), "del_kind");
+                            match decode_op(draw.as_str()) {
+                                Err(_) => {
+                                    fail("decode_del");
+                                }
+                                Ok(_) => {
+                                    expect(true, "del_round");
+                                }
+                            };
+                        }
+                    };
+                    // Fresh doc for snapshot of non-empty text
+                    match actor_id("snap") {
+                        Err(_) => {
+                            fail("snap_actor");
+                        }
+                        Ok(sa) => {
+                            let mut d2 = text_new(sa);
+                            match text_insert(&mut d2, 0usize, "ok") {
+                                Err(_) => {
+                                    fail("snap_ins");
+                                }
+                                Ok(_) => {
+                                    let snap = encode_snapshot(&d2);
+                                    expect(contains(snap.as_str(), "\"actor\""), "snap_meta");
+                                    expect(contains(snap.as_str(), "\n"), "snap_lines");
+                                    match decode_snapshot(snap.as_str()) {
+                                        Err(_) => {
+                                            fail("decode_snap");
+                                        }
+                                        Ok(restored) => {
+                                            expect(text_value(&restored).as_str() == "ok", "snap_val");
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+    println("crdt_codec_ok");
+}

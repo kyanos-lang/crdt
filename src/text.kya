@@ -1,0 +1,450 @@
+//! Operation-based RGA collaborative text (Unicode scalar indices).
+
+mod std;
+
+import error::CrdtError;
+import error::err_arg;
+import error::err_index;
+import id::ActorId;
+import id::OpId;
+import id::is_root;
+import id::op_id;
+import id::op_id_eq;
+import id::op_id_lt;
+import id::root_op_id;
+import std::result::Result;
+import std::str::clone;
+import std::str::from_utf8;
+import std::unicode::utf8::decode_rune_str;
+import std::unicode::utf8::encode_rune;
+import std::vec::Vec;
+import std::vec::with_capacity;
+import text_op::OP_DELETE;
+import text_op::OP_INSERT;
+import text_op::TextOp;
+import text_op::text_op_delete;
+import text_op::text_op_insert;
+
+/// One RGA character node (public for snapshot codec).
+pub struct RgaNode {
+    pub id: OpId,
+    pub pred: OpId,
+    pub ch: string,
+    pub deleted: bool,
+}
+
+/// RGA document owned by one local actor (minting new ops).
+pub struct Text {
+    pub actor: string,
+    pub clock: i64,
+    pub nodes: Vec<RgaNode>,
+    seen_delete: Vec<OpId>,
+    pending: Vec<TextOp>,
+    pending_tomb: Vec<OpId>,
+}
+
+pub fn text_new(actor: ActorId) -> Text {
+    return Text {
+        actor: clone(actor.raw.as_str()),
+        clock: 0i64,
+        nodes: with_capacity<RgaNode>(8usize),
+        seen_delete: with_capacity<OpId>(4usize),
+        pending: with_capacity<TextOp>(4usize),
+        pending_tomb: with_capacity<OpId>(4usize),
+    };
+}
+
+fn mint(doc: &mut Text) -> OpId {
+    doc.clock = doc.clock + 1i64;
+    return op_id(doc.clock, doc.actor.as_str());
+}
+
+fn bump_clock(doc: &mut Text, counter: i64) {
+    if counter > doc.clock {
+        doc.clock = counter;
+    }
+}
+
+fn find_node(doc: &Text, id: &OpId) -> i32 {
+    let n = doc.nodes.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let node = doc.nodes.get(i);
+        if node.id.counter == id.counter && node.id.actor.as_str() == id.actor.as_str() {
+            return i as i32;
+        }
+        i = i + 1usize;
+    }
+    return -1;
+}
+
+fn has_delete(doc: &Text, id: &OpId) -> bool {
+    let n = doc.seen_delete.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        if op_id_eq(doc.seen_delete.get(i), id) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+fn has_pending_tomb(doc: &Text, id: &OpId) -> bool {
+    let n = doc.pending_tomb.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        if op_id_eq(doc.pending_tomb.get(i), id) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+fn clone_op(op: &TextOp) -> TextOp {
+    if op.kind == OP_INSERT {
+        return text_op_insert(
+            op_id(op.id.counter, op.id.actor.as_str()),
+            op_id(op.pred.counter, op.pred.actor.as_str()),
+            op.ch.as_str(),
+        );
+    }
+    return text_op_delete(
+        op_id(op.id.counter, op.id.actor.as_str()),
+        op_id(op.target.counter, op.target.actor.as_str()),
+    );
+}
+
+fn children_of(doc: &Text, pred: &OpId) -> Vec<usize> {
+    let mut idxs = with_capacity<usize>(4usize);
+    let n = doc.nodes.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let node = doc.nodes.get(i);
+        if node.pred.counter == pred.counter && node.pred.actor.as_str() == pred.actor.as_str() {
+            idxs.push(i);
+        }
+        i = i + 1usize;
+    }
+    let m = idxs.size();
+    let mut a: usize = 1usize;
+    while m > a {
+        let mut j = a;
+        while j > 0usize {
+            let prev = j - 1usize;
+            let left = *idxs.get(prev);
+            let right = *idxs.get(j);
+            let lid = doc.nodes.get(left);
+            let rid = doc.nodes.get(right);
+            let left_id = op_id(lid.id.counter, lid.id.actor.as_str());
+            let right_id = op_id(rid.id.counter, rid.id.actor.as_str());
+            if !op_id_lt(&right_id, &left_id) {
+                break;
+            }
+            idxs.swap(prev, j);
+            j = j - 1usize;
+        }
+        a = a + 1usize;
+    }
+    return idxs;
+}
+
+fn visible_indices(doc: &Text) -> Vec<usize> {
+    // Preorder: visit node, then children left-to-right (stack pushes reverse).
+    // Stack holds node indices; -1 is the virtual root.
+    let mut out = with_capacity<usize>(doc.nodes.size());
+    let mut stack = with_capacity<i32>(8usize);
+    stack.push(-1);
+    while stack.size() > 0usize {
+        let cur = *stack.get(stack.size() - 1usize);
+        stack.pop();
+        if cur >= 0 {
+            if !doc.nodes.get(cur as usize).deleted {
+                out.push(cur as usize);
+            }
+        }
+        let mut pred = root_op_id();
+        if cur >= 0 {
+            let nref = doc.nodes.get(cur as usize);
+            pred = op_id(nref.id.counter, nref.id.actor.as_str());
+        }
+        let kids = children_of(doc, &pred);
+        let mut j = kids.size();
+        while j > 0usize {
+            j = j - 1usize;
+            stack.push(*kids.get(j) as i32);
+        }
+    }
+    return out;
+}
+
+fn scalar_at(s: &str, byte_off: usize) -> Result<string, CrdtError> {
+    let d = decode_rune_str(s, byte_off);
+    if d.size <= 0 {
+        let bad: Result<string, CrdtError> = Result::Err(err_arg("utf8"));
+        return bad;
+    }
+    let bytes = encode_rune(d.r);
+    let ok: Result<string, CrdtError> = Result::Ok(from_utf8(bytes.as_slice()));
+    return ok;
+}
+
+fn next_scalar_off(s: &str, byte_off: usize) -> Result<usize, CrdtError> {
+    let d = decode_rune_str(s, byte_off);
+    if d.size <= 0 {
+        let bad: Result<usize, CrdtError> = Result::Err(err_arg("utf8"));
+        return bad;
+    }
+    let ok: Result<usize, CrdtError> = Result::Ok(byte_off + (d.size as usize));
+    return ok;
+}
+
+fn mark_deleted(doc: &mut Text, idx: i32) {
+    let cur = doc.nodes.get(idx as usize);
+    doc.nodes.set(
+        idx as usize,
+        RgaNode {
+            id: op_id(cur.id.counter, cur.id.actor.as_str()),
+            pred: op_id(cur.pred.counter, cur.pred.actor.as_str()),
+            ch: clone(cur.ch.as_str()),
+            deleted: true,
+        },
+    );
+}
+
+fn drain_pending(doc: &mut Text) {
+    let mut guard: i32 = 0;
+    while guard < 64 {
+        guard = guard + 1;
+        let n = doc.pending.size();
+        if n == 0usize {
+            return;
+        }
+        let mut progressed = false;
+        let mut remain = with_capacity<TextOp>(n);
+        let mut i: usize = 0usize;
+        while n > i {
+            let op = clone_op(doc.pending.get(i));
+            match try_apply_ready(doc, op) {
+                None => {
+                    remain.push(clone_op(doc.pending.get(i)));
+                }
+                Some(_) => {
+                    progressed = true;
+                }
+            };
+            i = i + 1usize;
+        }
+        doc.pending = remain;
+        if !progressed {
+            return;
+        }
+    }
+}
+
+/// Returns Some(changed) when applied; None when still waiting on causal deps.
+fn try_apply_ready(doc: &mut Text, op: TextOp) -> Option<bool> {
+    if op.kind == OP_INSERT {
+        bump_clock(doc, op.id.counter);
+        if find_node(doc, &op.id) >= 0 {
+            return Option::Some(false);
+        }
+        if !is_root(&op.pred) && find_node(doc, &op.pred) < 0 {
+            return Option::None();
+        }
+        if len(op.ch.as_str()) == 0 {
+            return Option::Some(false);
+        }
+        let mut deleted = false;
+        if has_pending_tomb(doc, &op.id) {
+            deleted = true;
+        }
+        doc.nodes.push(RgaNode {
+            id: op_id(op.id.counter, op.id.actor.as_str()),
+            pred: op_id(op.pred.counter, op.pred.actor.as_str()),
+            ch: clone(op.ch.as_str()),
+            deleted: deleted,
+        });
+        return Option::Some(true);
+    }
+    if op.kind == OP_DELETE {
+        bump_clock(doc, op.id.counter);
+        if has_delete(doc, &op.id) {
+            return Option::Some(false);
+        }
+        doc.seen_delete.push(op_id(op.id.counter, op.id.actor.as_str()));
+        let idx = find_node(doc, &op.target);
+        if idx < 0 {
+            if !has_pending_tomb(doc, &op.target) {
+                doc.pending_tomb.push(op_id(op.target.counter, op.target.actor.as_str()));
+            }
+            return Option::Some(true);
+        }
+        if doc.nodes.get(idx as usize).deleted {
+            return Option::Some(false);
+        }
+        mark_deleted(doc, idx);
+        return Option::Some(true);
+    }
+    return Option::Some(false);
+}
+
+/// Visible Unicode-scalar length (tombstones omitted).
+pub fn text_len(doc: &Text) -> usize {
+    return visible_indices(doc).size();
+}
+
+pub fn text_value(doc: &Text) -> string {
+    let vis = visible_indices(doc);
+    let mut out = clone("");
+    let n = vis.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let idx = *vis.get(i);
+        out = out + clone(doc.nodes.get(idx).ch.as_str());
+        i = i + 1usize;
+    }
+    return out;
+}
+
+/// Apply a remote or local op. Returns `Ok(true)` when state changed; `Ok(false)` if idempotent no-op.
+pub fn text_apply(doc: &mut Text, op: &TextOp) -> Result<bool, CrdtError> {
+    if op.kind != OP_INSERT && op.kind != OP_DELETE {
+        let bad: Result<bool, CrdtError> = Result::Err(err_arg("unknown op kind"));
+        return bad;
+    }
+    if op.kind == OP_INSERT && len(op.ch.as_str()) == 0 {
+        let bad: Result<bool, CrdtError> = Result::Err(err_arg("empty insert"));
+        return bad;
+    }
+    match try_apply_ready(doc, clone_op(op)) {
+        None => {
+            doc.pending.push(clone_op(op));
+            let ok: Result<bool, CrdtError> = Result::Ok(true);
+            return ok;
+        }
+        Some(changed) => {
+            drain_pending(doc);
+            let ok: Result<bool, CrdtError> = Result::Ok(changed);
+            return ok;
+        }
+    };
+}
+
+pub fn text_insert(doc: &mut Text, index: usize, value: &str) -> Result<Vec<TextOp>, CrdtError> {
+    let vis = visible_indices(doc);
+    if index > vis.size() {
+        let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(err_index("insert index"));
+        return bad;
+    }
+    let mut pred = root_op_id();
+    if index > 0usize {
+        let pidx = *vis.get(index - 1usize);
+        let p = doc.nodes.get(pidx);
+        pred = op_id(p.id.counter, p.id.actor.as_str());
+    }
+    let mut ops = with_capacity<TextOp>(4usize);
+    let mut off: usize = 0usize;
+    let n = len(value);
+    while n > off {
+        match scalar_at(value, off) {
+            Err(e) => {
+                let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(e);
+                return bad;
+            }
+            Ok(ch) => {
+                let id = mint(doc);
+                let op = text_op_insert(
+                    op_id(id.counter, id.actor.as_str()),
+                    op_id(pred.counter, pred.actor.as_str()),
+                    ch.as_str(),
+                );
+                match text_apply(doc, &op) {
+                    Err(e) => {
+                        let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(e);
+                        return bad;
+                    }
+                    Ok(_) => {}
+                };
+                pred = op_id(op.id.counter, op.id.actor.as_str());
+                ops.push(op);
+                match next_scalar_off(value, off) {
+                    Err(e) => {
+                        let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(e);
+                        return bad;
+                    }
+                    Ok(next) => {
+                        off = next;
+                    }
+                };
+            }
+        };
+    }
+    let ok: Result<Vec<TextOp>, CrdtError> = Result::Ok(ops);
+    return ok;
+}
+
+pub fn text_delete(doc: &mut Text, index: usize, count: usize) -> Result<Vec<TextOp>, CrdtError> {
+    let vis = visible_indices(doc);
+    if count == 0usize {
+        let empty: Result<Vec<TextOp>, CrdtError> = Result::Ok(with_capacity<TextOp>(0usize));
+        return empty;
+    }
+    if index + count > vis.size() {
+        let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(err_index("delete range"));
+        return bad;
+    }
+    let mut ops = with_capacity<TextOp>(count);
+    let mut i: usize = 0usize;
+    while count > i {
+        let nidx = *vis.get(index + i);
+        let target = doc.nodes.get(nidx);
+        let id = mint(doc);
+        let op = text_op_delete(
+            op_id(id.counter, id.actor.as_str()),
+            op_id(target.id.counter, target.id.actor.as_str()),
+        );
+        match text_apply(doc, &op) {
+            Err(e) => {
+                let bad: Result<Vec<TextOp>, CrdtError> = Result::Err(e);
+                return bad;
+            }
+            Ok(_) => {}
+        };
+        ops.push(op);
+        i = i + 1usize;
+    }
+    let ok: Result<Vec<TextOp>, CrdtError> = Result::Ok(ops);
+    return ok;
+}
+
+pub fn text_from_snapshot(actor: ActorId, clock: i64, nodes: Vec<RgaNode>) -> Text {
+    let mut max_clock = clock;
+    let n = nodes.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let c = nodes.get(i).id.counter;
+        if c > max_clock {
+            max_clock = c;
+        }
+        i = i + 1usize;
+    }
+    return Text {
+        actor: clone(actor.raw.as_str()),
+        clock: max_clock,
+        nodes: nodes,
+        seen_delete: with_capacity<OpId>(0usize),
+        pending: with_capacity<TextOp>(0usize),
+        pending_tomb: with_capacity<OpId>(0usize),
+    };
+}
+
+pub fn node_new(id: OpId, pred: OpId, ch: &str, deleted: bool) -> RgaNode {
+    return RgaNode {
+        id: id,
+        pred: pred,
+        ch: clone(ch),
+        deleted: deleted,
+    };
+}

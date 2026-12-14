@@ -1,0 +1,157 @@
+//! Observed-remove set of strings.
+
+mod std;
+
+import id::ActorId;
+import id::OpId;
+import id::op_id;
+import id::op_id_eq;
+import std::str::clone;
+import std::vec::Vec;
+import std::vec::with_capacity;
+
+struct AddTag {
+    elem: string,
+    tag: OpId,
+}
+
+/// Observed-remove set.
+pub struct OrSet {
+    pub actor: string,
+    pub clock: i64,
+    adds: Vec<AddTag>,
+    removed: Vec<OpId>,
+}
+
+pub fn or_set_new(actor: ActorId) -> OrSet {
+    return OrSet {
+        actor: clone(actor.raw.as_str()),
+        clock: 0i64,
+        adds: with_capacity<AddTag>(4usize),
+        removed: with_capacity<OpId>(4usize),
+    };
+}
+
+fn mint(set: &mut OrSet) -> OpId {
+    set.clock = set.clock + 1i64;
+    return op_id(set.clock, set.actor.as_str());
+}
+
+fn bump(set: &mut OrSet, counter: i64) {
+    if counter > set.clock {
+        set.clock = counter;
+    }
+}
+
+fn tag_removed(set: &OrSet, tag: &OpId) -> bool {
+    let n = set.removed.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        if op_id_eq(set.removed.get(i), tag) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+fn has_add(set: &OrSet, elem: &str, tag: &OpId) -> bool {
+    let n = set.adds.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let a = set.adds.get(i);
+        if a.elem.as_str() == elem && op_id_eq(&a.tag, tag) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+/// Add element; returns the add tag OpId.
+pub fn or_set_add(set: &mut OrSet, elem: &str) -> OpId {
+    let tag = mint(set);
+    set.adds.push(AddTag {
+        elem: clone(elem),
+        tag: op_id(tag.counter, tag.actor.as_str()),
+    });
+    return tag;
+}
+
+/// Apply a remote add tag (idempotent).
+pub fn or_set_apply_add(set: &mut OrSet, elem: &str, tag: &OpId) -> bool {
+    bump(set, tag.counter);
+    if has_add(set, elem, tag) {
+        return false;
+    }
+    set.adds.push(AddTag {
+        elem: clone(elem),
+        tag: op_id(tag.counter, tag.actor.as_str()),
+    });
+    return true;
+}
+
+/// Remove currently observed add tags for `elem`. Returns remove tags applied.
+pub fn or_set_remove(set: &mut OrSet, elem: &str) -> Vec<OpId> {
+    let mut out = with_capacity<OpId>(2usize);
+    let n = set.adds.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let a = set.adds.get(i);
+        if a.elem.as_str() == elem && !tag_removed(set, &a.tag) {
+            let t = op_id(a.tag.counter, a.tag.actor.as_str());
+            set.removed.push(op_id(t.counter, t.actor.as_str()));
+            out.push(t);
+        }
+        i = i + 1usize;
+    }
+    return out;
+}
+
+pub fn or_set_apply_remove(set: &mut OrSet, tag: &OpId) -> bool {
+    bump(set, tag.counter);
+    if tag_removed(set, tag) {
+        return false;
+    }
+    set.removed.push(op_id(tag.counter, tag.actor.as_str()));
+    return true;
+}
+
+pub fn or_set_contains(set: &OrSet, elem: &str) -> bool {
+    let n = set.adds.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let a = set.adds.get(i);
+        if a.elem.as_str() == elem && !tag_removed(set, &a.tag) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+pub fn or_set_values(set: &OrSet) -> Vec<string> {
+    let mut out = with_capacity<string>(4usize);
+    let n = set.adds.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let a = set.adds.get(i);
+        if !tag_removed(set, &a.tag) {
+            let mut found = false;
+            let m = out.size();
+            let mut j: usize = 0usize;
+            while m > j {
+                if out.get(j).as_str() == a.elem.as_str() {
+                    found = true;
+                    break;
+                }
+                j = j + 1usize;
+            }
+            if !found {
+                out.push(clone(a.elem.as_str()));
+            }
+        }
+        i = i + 1usize;
+    }
+    return out;
+}

@@ -1,0 +1,16 @@
+[package]
+name = "collab_text"
+version = "0.1.0"
+entry = "src/main.kya"
+kyanos = "1.0.105"
+
+[layout]
+archetype = "app-service"
+
+[dependencies.app]
+path = "../../../../kyanoslang_org/kapp"
+default-features = false
+features = ["logger", "recovery", "request_id", "error", "session", "helmet", "stream"]
+
+[dependencies.crdt]
+path = "../.."

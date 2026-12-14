@@ -1,0 +1,4 @@
+name = "collab_text"
+listen = "127.0.0.1:8095"
+stream_idle_ms = 60000
+shutdown_grace_ms = 5000

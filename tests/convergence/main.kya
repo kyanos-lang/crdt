@@ -1,0 +1,119 @@
+//! Convergence harness: concurrent inserts + op permutation.
+mod std;
+mod crdt;
+
+import crdt::id::actor_id;
+import crdt::text::text_apply;
+import crdt::text::text_insert;
+import crdt::text::text_new;
+import crdt::text::text_value;
+import std::io::println;
+import std::str::clone;
+
+fn fail(msg: &str) {
+    println(clone(msg) + "_fail");
+    abort();
+}
+
+fn expect(ok: bool, label: &str) {
+    if !ok {
+        fail(label);
+    }
+    println(clone(label) + "_ok");
+}
+
+fn main() -> void {
+    match actor_id("alice") {
+        Err(_) => {
+            fail("alice");
+        }
+        Ok(alice) => {
+            match actor_id("bob") {
+                Err(_) => {
+                    fail("bob");
+                }
+                Ok(bob) => {
+                    let mut d1 = text_new(alice);
+                    let mut d2 = text_new(bob);
+                    match text_insert(&mut d1, 0usize, "A") {
+                        Err(_) => {
+                            fail("ins_A");
+                        }
+                        Ok(ops_a) => {
+                            match text_insert(&mut d2, 0usize, "B") {
+                                Err(_) => {
+                                    fail("ins_B");
+                                }
+                                Ok(ops_b) => {
+                                    let mut i: usize = 0usize;
+                                    while ops_a.size() > i {
+                                        match text_apply(&mut d2, ops_a.get(i)) {
+                                            Err(_) => {
+                                                fail("apply_A");
+                                            }
+                                            Ok(_) => {}
+                                        };
+                                        i = i + 1usize;
+                                    }
+                                    i = 0usize;
+                                    while ops_b.size() > i {
+                                        match text_apply(&mut d1, ops_b.get(i)) {
+                                            Err(_) => {
+                                                fail("apply_B");
+                                            }
+                                            Ok(_) => {}
+                                        };
+                                        i = i + 1usize;
+                                    }
+                                    let v1 = text_value(&d1);
+                                    let v2 = text_value(&d2);
+                                    expect(v1.as_str() == v2.as_str(), "converge");
+                                    expect(len(v1.as_str()) == 2usize, "converge_len");
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    match actor_id("a") {
+        Err(_) => {
+            fail("perm_a");
+        }
+        Ok(a) => {
+            let mut src = text_new(a);
+            match text_insert(&mut src, 0usize, "xy") {
+                Err(_) => {
+                    fail("perm_ins");
+                }
+                Ok(ops) => {
+                    match actor_id("b") {
+                        Err(_) => {
+                            fail("perm_b");
+                        }
+                        Ok(b) => {
+                            let mut d_rev = text_new(b);
+                            match text_apply(&mut d_rev, ops.get(1)) {
+                                Err(_) => {
+                                    fail("rev1");
+                                }
+                                Ok(_) => {}
+                            };
+                            match text_apply(&mut d_rev, ops.get(0)) {
+                                Err(_) => {
+                                    fail("rev0");
+                                }
+                                Ok(_) => {}
+                            };
+                            expect(text_value(&d_rev).as_str() == "xy", "permute");
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    println("crdt_convergence_ok");
+}

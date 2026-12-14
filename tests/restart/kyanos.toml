@@ -1,0 +1,11 @@
+[package]
+name = "crdt_restart"
+version = "0.1.0"
+entry = "main.kya"
+kyanos = "1.0.105"
+
+[layout]
+archetype = "harness"
+
+[dependencies.crdt]
+path = "../.."

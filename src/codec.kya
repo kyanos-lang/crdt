@@ -1,0 +1,241 @@
+//! Stable JSON encoding for text ops and snapshots.
+
+mod std;
+
+import error::CrdtError;
+import error::err_codec;
+import id::OpId;
+import id::actor_id;
+import id::op_id;
+import std::json::EncodeSession;
+import std::json::JsonValue;
+import std::json::parse as json_parse;
+import std::result::Result;
+import std::str::clone;
+import std::str::slice;
+import std::vec::Vec;
+import std::vec::with_capacity;
+import text::Text;
+import text::text_apply;
+import text::text_new;
+import text_op::OP_INSERT;
+import text_op::TextOp;
+import text_op::text_op_delete;
+import text_op::text_op_insert;
+
+fn encode_opid(enc: &mut EncodeSession, key: &str, id: &OpId) {
+    enc.nested_begin(key);
+    enc.field_i64("c", id.counter);
+    enc.field_string("a", id.actor.as_str());
+    enc.nested_end();
+}
+
+fn decode_opid(v: &JsonValue, key: &str) -> Result<OpId, CrdtError> {
+    if !v.has(key) {
+        let bad: Result<OpId, CrdtError> = Result::Err(err_codec("missing opid"));
+        return bad;
+    }
+    let child = v.get(key);
+    if !child.is_object() {
+        let bad: Result<OpId, CrdtError> = Result::Err(err_codec("opid object"));
+        return bad;
+    }
+    let mut enc = EncodeSession::open();
+    enc.field_i64("c", child.get_i64("c"));
+    enc.field_string("a", child.get_string("a").as_str());
+    match json_parse(enc.finish().as_str()) {
+        Err(_) => {
+            let bad: Result<OpId, CrdtError> = Result::Err(err_codec("opid reparse"));
+            return bad;
+        }
+        Ok(o) => {
+            let c = o.get_i64("c");
+            let a = o.get_string("a");
+            let ok: Result<OpId, CrdtError> = Result::Ok(op_id(c, a.as_str()));
+            return ok;
+        }
+    };
+}
+
+pub fn encode_op(op: &TextOp) -> string {
+    let mut enc = EncodeSession::open();
+    if op.kind == OP_INSERT {
+        enc.field_string("k", "ins");
+        encode_opid(&mut enc, "id", &op.id);
+        encode_opid(&mut enc, "pred", &op.pred);
+        enc.field_string("ch", op.ch.as_str());
+    } else {
+        enc.field_string("k", "del");
+        encode_opid(&mut enc, "id", &op.id);
+        encode_opid(&mut enc, "target", &op.target);
+    }
+    return enc.finish();
+}
+
+pub fn decode_op(raw: &str) -> Result<TextOp, CrdtError> {
+    match json_parse(raw) {
+        Err(_) => {
+            let bad: Result<TextOp, CrdtError> = Result::Err(err_codec("json"));
+            return bad;
+        }
+        Ok(v) => {
+            if !v.is_object() {
+                let bad: Result<TextOp, CrdtError> = Result::Err(err_codec("root"));
+                return bad;
+            }
+            let k = v.get_string("k");
+            if k.as_str() == "ins" {
+                match decode_opid(&v, "id") {
+                    Err(e) => {
+                        let bad: Result<TextOp, CrdtError> = Result::Err(e);
+                        return bad;
+                    }
+                    Ok(id) => {
+                        match decode_opid(&v, "pred") {
+                            Err(e) => {
+                                let bad: Result<TextOp, CrdtError> = Result::Err(e);
+                                return bad;
+                            }
+                            Ok(pred) => {
+                                let mut enc = EncodeSession::open();
+                                enc.field_string("ch", v.get_string("ch").as_str());
+                                match json_parse(enc.finish().as_str()) {
+                                    Err(_) => {
+                                        let bad: Result<TextOp, CrdtError> =
+                                            Result::Err(err_codec("ch"));
+                                        return bad;
+                                    }
+                                    Ok(cv) => {
+                                        let ch = cv.get_string("ch");
+                                        let ok: Result<TextOp, CrdtError> =
+                                            Result::Ok(text_op_insert(id, pred, ch.as_str()));
+                                        return ok;
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+            }
+            if k.as_str() == "del" {
+                match decode_opid(&v, "id") {
+                    Err(e) => {
+                        let bad: Result<TextOp, CrdtError> = Result::Err(e);
+                        return bad;
+                    }
+                    Ok(id) => {
+                        match decode_opid(&v, "target") {
+                            Err(e) => {
+                                let bad: Result<TextOp, CrdtError> = Result::Err(e);
+                                return bad;
+                            }
+                            Ok(target) => {
+                                let ok: Result<TextOp, CrdtError> =
+                                    Result::Ok(text_op_delete(id, target));
+                                return ok;
+                            }
+                        };
+                    }
+                };
+            }
+            let bad: Result<TextOp, CrdtError> = Result::Err(err_codec("kind"));
+            return bad;
+        }
+    };
+}
+
+/// Snapshot = meta line + one encode_op line per node insert (+ delete line if tombstoned).
+/// Decode rebuilds via text_apply so no JSON string views are retained in the doc.
+pub fn encode_snapshot(doc: &Text) -> string {
+    let mut enc = EncodeSession::open();
+    enc.field_i32("v", 1);
+    enc.field_string("actor", doc.actor.as_str());
+    enc.field_i64("clock", doc.clock);
+    let mut out = enc.finish();
+    out = out + "\n";
+    let n = doc.nodes.size();
+    let mut i: usize = 0usize;
+    while n > i {
+        let node = doc.nodes.get(i);
+        let ins = text_op_insert(
+            op_id(node.id.counter, node.id.actor.as_str()),
+            op_id(node.pred.counter, node.pred.actor.as_str()),
+            node.ch.as_str(),
+        );
+        out = out + encode_op(&ins);
+        out = out + "\n";
+        if node.deleted {
+            // Synthetic delete id: reuse node id with kind del (idempotent apply uses seen_delete).
+            let del = text_op_delete(
+                op_id(node.id.counter, node.id.actor.as_str()),
+                op_id(node.id.counter, node.id.actor.as_str()),
+            );
+            out = out + encode_op(&del);
+            out = out + "\n";
+        }
+        i = i + 1usize;
+    }
+    return out;
+}
+
+pub fn decode_snapshot(raw: &str) -> Result<Text, CrdtError> {
+    let mut lines = with_capacity<string>(4usize);
+    let n = len(raw);
+    let mut start: usize = 0usize;
+    let mut i: usize = 0usize;
+    while n > i {
+        if raw[i] == 10u8 {
+            if i > start {
+                lines.push(slice(raw, start, i));
+            }
+            start = i + 1usize;
+        }
+        i = i + 1usize;
+    }
+    if n > start {
+        lines.push(slice(raw, start, n));
+    }
+    if lines.size() == 0usize {
+        let bad: Result<Text, CrdtError> = Result::Err(err_codec("empty"));
+        return bad;
+    }
+    match json_parse(lines.get(0).as_str()) {
+        Err(_) => {
+            let bad: Result<Text, CrdtError> = Result::Err(err_codec("meta"));
+            return bad;
+        }
+        Ok(meta) => {
+            let actor_s = meta.get_string("actor");
+            match actor_id(actor_s.as_str()) {
+                Err(e) => {
+                    let bad: Result<Text, CrdtError> = Result::Err(e);
+                    return bad;
+                }
+                Ok(actor) => {
+                    let mut doc = text_new(actor);
+                    let mut li: usize = 1usize;
+                    while lines.size() > li {
+                        match decode_op(lines.get(li).as_str()) {
+                            Err(e) => {
+                                let bad: Result<Text, CrdtError> = Result::Err(e);
+                                return bad;
+                            }
+                            Ok(op) => {
+                                match text_apply(&mut doc, &op) {
+                                    Err(e) => {
+                                        let bad: Result<Text, CrdtError> = Result::Err(e);
+                                        return bad;
+                                    }
+                                    Ok(_) => {}
+                                };
+                            }
+                        };
+                        li = li + 1usize;
+                    }
+                    let ok: Result<Text, CrdtError> = Result::Ok(doc);
+                    return ok;
+                }
+            };
+        }
+    };
+}

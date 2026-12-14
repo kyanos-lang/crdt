@@ -1,0 +1,103 @@
+//! Actor and operation identifiers with Lamport-style counters.
+
+mod std;
+
+import error::CrdtError;
+import error::err_arg;
+import std::convert::i64_to_string;
+import std::result::Result;
+import std::str::clone;
+import std::str::find;
+import std::str::lt;
+import std::str::slice;
+
+/// Replica / actor identity (opaque non-empty string).
+pub struct ActorId {
+    pub raw: string,
+}
+
+/// Globally unique op id: `(counter, actor)`.
+pub struct OpId {
+    pub counter: i64,
+    pub actor: string,
+}
+
+/// Sentinel predecessor for inserts at the start of the document.
+pub fn root_op_id() -> OpId {
+    return OpId {
+        counter: 0i64,
+        actor: clone(""),
+    };
+}
+
+pub fn is_root(id: &OpId) -> bool {
+    return id.counter == 0i64 && len(id.actor.as_str()) == 0;
+}
+
+pub fn actor_id(raw: &str) -> Result<ActorId, CrdtError> {
+    if len(raw) == 0 {
+        let bad: Result<ActorId, CrdtError> = Result::Err(err_arg("empty actor"));
+        return bad;
+    }
+    let ok: Result<ActorId, CrdtError> = Result::Ok(ActorId { raw: clone(raw) });
+    return ok;
+}
+
+pub fn op_id(counter: i64, actor: &str) -> OpId {
+    return OpId {
+        counter: counter,
+        actor: clone(actor),
+    };
+}
+
+pub fn op_id_eq(a: &OpId, b: &OpId) -> bool {
+    return a.counter == b.counter && a.actor.as_str() == b.actor.as_str();
+}
+
+/// Total order: lower counter first; same counter → actor lexicographic ascending.
+pub fn op_id_lt(a: &OpId, b: &OpId) -> bool {
+    if a.counter < b.counter {
+        return true;
+    }
+    if a.counter > b.counter {
+        return false;
+    }
+    return lt(a.actor.as_str(), b.actor.as_str());
+}
+
+pub fn op_id_key(id: &OpId) -> string {
+    return i64_to_string(id.counter) + "@" + clone(id.actor.as_str());
+}
+
+/// Parse `counter@actor` keys produced by [`op_id_key`].
+pub fn op_id_parse(key: &str) -> Result<OpId, CrdtError> {
+    match find(key, "@") {
+        None => {
+            let bad: Result<OpId, CrdtError> = Result::Err(err_arg("opid key"));
+            return bad;
+        }
+        Some(at) => {
+            let left = slice(key, 0usize, at);
+            let right = slice(key, at + 1usize, len(key));
+            let mut counter: i64 = 0i64;
+            let n = len(left.as_str());
+            if n == 0 {
+                let bad: Result<OpId, CrdtError> = Result::Err(err_arg("opid counter"));
+                return bad;
+            }
+            let digits = left.as_str();
+            let mut i: usize = 0usize;
+            while n > i {
+                let b = digits[i];
+                if b < 48u8 || b > 57u8 {
+                    let bad: Result<OpId, CrdtError> = Result::Err(err_arg("opid counter digit"));
+                    return bad;
+                }
+                counter = counter * 10i64 + ((b - 48u8) as i64);
+                i = i + 1usize;
+            }
+            let ok: Result<OpId, CrdtError> = Result::Ok(op_id(counter, right.as_str()));
+            return ok;
+        }
+    };
+}

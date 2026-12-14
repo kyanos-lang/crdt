@@ -1,0 +1,176 @@
+//! Collaborative text recipe (Preview): process-local RGA + `app::room_*` fan-out.
+//!
+//! - GET `/` — usage hint
+//! - GET `/events?room=doc&member=NAME` — SSE room join
+//! - GET `/doc` — current text
+//! - POST `/edit` form fields: `text` (append), optional `remote_op` (apply peer JSON)
+//!
+//! Optional `CRDT_SNAPSHOT` env path: load on boot, rewrite after each edit.
+//! Cross-process: path-dep `kyanosq_client` and bridge into `room_publish` (app-owned).
+//! VyraDB op-log is likewise app-owned — see package readme.
+
+mod std;
+mod app;
+mod crdt;
+
+import app::context::Request;
+import app::errors::WebError;
+import app::httpd::from_file;
+import app::run_micro_with_state;
+
+import crdt::codec::decode_op;
+import crdt::codec::decode_snapshot;
+import crdt::codec::encode_op;
+import crdt::codec::encode_snapshot;
+import crdt::id::actor_id;
+import crdt::text::Text;
+import crdt::text::text_apply;
+import crdt::text::text_insert;
+import crdt::text::text_len;
+import crdt::text::text_new;
+import crdt::text::text_value;
+
+import std::config::env::var;
+import std::fs::file::read_to_string;
+import std::fs::file::write_string;
+import std::html::trusted_html;
+import std::result::Result;
+import std::str::clone;
+
+struct DocState {
+    doc: Text,
+}
+
+fn index(req: Request) -> html {
+    unsafe {
+        return app::html_page(
+            req,
+            trusted_html(
+                "<html><head><title>collab_text</title></head><body><h1>collab_text</h1><p>Preview RGA + rooms. GET <code>/events?room=doc&amp;member=NAME</code>, GET <code>/doc</code>, POST <code>/edit</code> with form <code>text</code>.</p></body></html>"
+            )
+        );
+    }
+}
+
+fn events(req: Request) -> html {
+    let mut room = clone(req.query("room").as_str());
+    let mut member = clone(req.query("member").as_str());
+    if len(room.as_str()) == 0 {
+        room = clone("doc");
+    }
+    if len(member.as_str()) == 0 {
+        member = clone("anon");
+    }
+    app::sse_open(req);
+    app::sse_retry(req, 3000);
+    if app::room_join(req, room.as_str(), member.as_str()) != 0 {
+        app::sse_send(req, "err", "join_failed");
+        app::sse_close(req);
+        return app::text(req, "");
+    }
+    let mut ticks: i32 = 0;
+    while ticks < 600 {
+        if app::client_disconnected(req) || app::stream_idle_timed_out(req) {
+            break;
+        }
+        app::room_heartbeat(req, room.as_str());
+        app::stream_park_ms(500);
+        ticks = ticks + 1;
+    }
+    app::room_leave(req, room.as_str());
+    app::sse_close(req);
+    return app::text(req, "");
+}
+
+fn doc_get(req: Request, st: &mut DocState) -> html {
+    return app::text(req, text_value(&st.doc));
+}
+
+fn persist(st: &DocState) {
+    match var("CRDT_SNAPSHOT") {
+        None => {}
+        Some(path) => {
+            let snap = encode_snapshot(&st.doc);
+            let _ = write_string(path.as_str(), snap.as_str());
+        }
+    };
+}
+
+fn edit(req: Request, st: &mut DocState) -> Result<html, WebError> {
+    let mut room = req.form("room");
+    if len(room.as_str()) == 0 {
+        room = clone("doc");
+    }
+    let remote = req.form("remote_op");
+    if len(remote.as_str()) > 0 {
+        match decode_op(remote.as_str()) {
+            Err(_) => {
+                return Ok(app::text(req, "remote_op_err"));
+            }
+            Ok(op) => {
+                match text_apply(&mut st.doc, &op) {
+                    Err(_) => {
+                        return Ok(app::text(req, "apply_err"));
+                    }
+                    Ok(_) => {
+                        app::room_publish(room.as_str(), "op", remote.as_str());
+                        persist(st);
+                        return Ok(app::text(req, text_value(&st.doc)));
+                    }
+                };
+            }
+        };
+    }
+    let text = req.form("text");
+    let index = text_len(&st.doc);
+    match text_insert(&mut st.doc, index, text.as_str()) {
+        Err(_) => {
+            return Ok(app::text(req, "insert_err"));
+        }
+        Ok(ops) => {
+            let mut j: usize = 0usize;
+            while ops.size() > j {
+                let wire = encode_op(ops.get(j));
+                app::room_publish(room.as_str(), "op", wire.as_str());
+                j = j + 1usize;
+            }
+            persist(st);
+            return Ok(app::text(req, text_value(&st.doc)));
+        }
+    };
+}
+
+fn main() -> void {
+    match actor_id("server") {
+        Err(_) => {
+            abort();
+        }
+        Ok(actor) => {
+            let mut st = DocState {
+                doc: text_new(actor),
+            };
+            match var("CRDT_SNAPSHOT") {
+                None => {}
+                Some(path) => {
+                    match read_to_string(path.as_str()) {
+                        Err(_) => {}
+                        Ok(body) => {
+                            match decode_snapshot(body.as_str()) {
+                                Err(_) => {}
+                                Ok(doc) => {
+                                    st.doc = doc;
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            app::get("/", index);
+            app::get("/events", events);
+            app::get("/doc", doc_get);
+            app::post("/edit", edit);
+            let cfg = from_file("app.toml");
+            run_micro_with_state(cfg, &mut st);
+        }
+    };
+}

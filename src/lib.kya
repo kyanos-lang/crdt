@@ -1,0 +1,76 @@
+//! `crdt` 0.1.0 — Preview collaborative CRDTs for Kyanos.
+//!
+//! Operation-based RGA text plus LWW register and observed-remove set.
+//! Framework-free merge core: apps own rooms / VyraDB / KyanosQ transport.
+//! Every fallible call returns `Result<T, CrdtError>`. Use `?`.
+
+mod std;
+pub mod error;
+pub mod id;
+pub mod text_op;
+pub mod text;
+pub mod lww;
+pub mod or_set;
+pub mod codec;
+
+pub import error::CrdtError;
+pub import error::crdt_error;
+pub import error::describe;
+pub import error::err_arg;
+pub import error::err_causal;
+pub import error::err_codec;
+pub import error::err_index;
+pub import error::ERR_ARG;
+pub import error::ERR_CAUSAL;
+pub import error::ERR_CODEC;
+pub import error::ERR_INDEX;
+
+pub import id::ActorId;
+pub import id::OpId;
+pub import id::actor_id;
+pub import id::is_root;
+pub import id::op_id;
+pub import id::op_id_eq;
+pub import id::op_id_key;
+pub import id::op_id_lt;
+pub import id::op_id_parse;
+pub import id::root_op_id;
+
+pub import text_op::OP_DELETE;
+pub import text_op::OP_INSERT;
+pub import text_op::TextOp;
+pub import text_op::text_op_delete;
+pub import text_op::text_op_eq;
+pub import text_op::text_op_insert;
+
+pub import text::RgaNode;
+pub import text::Text;
+pub import text::node_new;
+pub import text::text_apply;
+pub import text::text_delete;
+pub import text::text_from_snapshot;
+pub import text::text_insert;
+pub import text::text_len;
+pub import text::text_new;
+pub import text::text_value;
+
+pub import lww::LwwRegister;
+pub import lww::lww_merge;
+pub import lww::lww_new;
+pub import lww::lww_new_value;
+pub import lww::lww_set;
+pub import lww::lww_value;
+
+pub import or_set::OrSet;
+pub import or_set::or_set_add;
+pub import or_set::or_set_apply_add;
+pub import or_set::or_set_apply_remove;
+pub import or_set::or_set_contains;
+pub import or_set::or_set_new;
+pub import or_set::or_set_remove;
+pub import or_set::or_set_values;
+
+pub import codec::decode_op;
+pub import codec::decode_snapshot;
+pub import codec::encode_op;
+pub import codec::encode_snapshot;

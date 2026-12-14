@@ -1,0 +1,260 @@
+//! Offline `crdt` smoke via path-dep harness.
+//! Prints `crdt_smoke_ok` on success.
+
+mod std;
+mod crdt;
+
+import crdt::codec::decode_op;
+import crdt::codec::decode_snapshot;
+import crdt::codec::encode_op;
+import crdt::codec::encode_snapshot;
+import crdt::id::actor_id;
+import crdt::lww::lww_merge;
+import crdt::lww::lww_new;
+import crdt::lww::lww_set;
+import crdt::lww::lww_value;
+import crdt::or_set::or_set_add;
+import crdt::or_set::or_set_apply_add;
+import crdt::or_set::or_set_apply_remove;
+import crdt::or_set::or_set_contains;
+import crdt::or_set::or_set_new;
+import crdt::or_set::or_set_remove;
+import crdt::text::text_apply;
+import crdt::text::text_delete;
+import crdt::text::text_insert;
+import crdt::text::text_new;
+import crdt::text::text_value;
+import std::io::println;
+import std::str::clone;
+
+fn fail(msg: &str) {
+    println(clone(msg) + "_fail");
+    abort();
+}
+
+fn expect(ok: bool, label: &str) {
+    if !ok {
+        fail(label);
+    }
+    println(clone(label) + "_ok");
+}
+
+fn main() -> void {
+    match actor_id("a") {
+        Err(_) => {
+            fail("actor_a");
+        }
+        Ok(a) => {
+            let mut doc = text_new(a);
+            match text_insert(&mut doc, 0usize, "Hi") {
+                Err(_) => {
+                    fail("ins_hi");
+                }
+                Ok(ops) => {
+                    expect(ops.size() == 2usize, "ins_ops");
+                    expect(text_value(&doc).as_str() == "Hi", "val_hi");
+                    match text_delete(&mut doc, 1usize, 1usize) {
+                        Err(_) => {
+                            fail("del");
+                        }
+                        Ok(_) => {
+                            expect(text_value(&doc).as_str() == "H", "val_h");
+                        }
+                    };
+                    let raw = encode_op(ops.get(0));
+                    match decode_op(raw.as_str()) {
+                        Err(_) => {
+                            fail("decode_op");
+                        }
+                        Ok(op2) => {
+                            expect(op2.ch.as_str() == "H", "codec_ch");
+                        }
+                    };
+                    let snap = encode_snapshot(&doc);
+                    match decode_snapshot(snap.as_str()) {
+                        Err(_) => {
+                            fail("decode_snap");
+                        }
+                        Ok(doc2) => {
+                            expect(text_value(&doc2).as_str() == "H", "snap_val");
+                        }
+                    };
+                    match text_apply(&mut doc, ops.get(0)) {
+                        Err(_) => {
+                            fail("dup_apply");
+                        }
+                        Ok(changed) => {
+                            expect(!changed, "dup_false");
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    match actor_id("alice") {
+        Err(_) => {
+            fail("alice");
+        }
+        Ok(alice) => {
+            match actor_id("bob") {
+                Err(_) => {
+                    fail("bob");
+                }
+                Ok(bob) => {
+                    let mut d1 = text_new(alice);
+                    let mut d2 = text_new(bob);
+                    match text_insert(&mut d1, 0usize, "A") {
+                        Err(_) => {
+                            fail("ins_A");
+                        }
+                        Ok(ops_a) => {
+                            match text_insert(&mut d2, 0usize, "B") {
+                                Err(_) => {
+                                    fail("ins_B");
+                                }
+                                Ok(ops_b) => {
+                                    let mut i: usize = 0usize;
+                                    while ops_a.size() > i {
+                                        match text_apply(&mut d2, ops_a.get(i)) {
+                                            Err(_) => {
+                                                fail("apply_A");
+                                            }
+                                            Ok(_) => {}
+                                        };
+                                        i = i + 1usize;
+                                    }
+                                    i = 0usize;
+                                    while ops_b.size() > i {
+                                        match text_apply(&mut d1, ops_b.get(i)) {
+                                            Err(_) => {
+                                                fail("apply_B");
+                                            }
+                                            Ok(_) => {}
+                                        };
+                                        i = i + 1usize;
+                                    }
+                                    let v1 = text_value(&d1);
+                                    let v2 = text_value(&d2);
+                                    expect(v1.as_str() == v2.as_str(), "converge");
+                                    expect(len(v1.as_str()) == 2usize, "converge_len");
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    match actor_id("a2") {
+        Err(_) => {
+            fail("a2");
+        }
+        Ok(a2) => {
+            let mut src = text_new(a2);
+            match text_insert(&mut src, 0usize, "xy") {
+                Err(_) => {
+                    fail("perm_ins");
+                }
+                Ok(pops) => {
+                    match actor_id("b2") {
+                        Err(_) => {
+                            fail("b2");
+                        }
+                        Ok(b2) => {
+                            let mut d_rev = text_new(b2);
+                            match text_apply(&mut d_rev, pops.get(1)) {
+                                Err(_) => {
+                                    fail("rev1");
+                                }
+                                Ok(_) => {}
+                            };
+                            match text_apply(&mut d_rev, pops.get(0)) {
+                                Err(_) => {
+                                    fail("rev0");
+                                }
+                                Ok(_) => {}
+                            };
+                            expect(text_value(&d_rev).as_str() == "xy", "permute");
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    match actor_id("la") {
+        Err(_) => {
+            fail("la");
+        }
+        Ok(la) => {
+            match actor_id("lb") {
+                Err(_) => {
+                    fail("lb");
+                }
+                Ok(lb) => {
+                    let mut r1 = lww_new();
+                    let mut r2 = lww_new();
+                    expect(lww_set(&mut r1, "one", la, 1i64), "lww_set1");
+                    expect(lww_set(&mut r2, "two", lb, 2i64), "lww_set2");
+                    expect(lww_merge(&mut r1, &r2), "lww_merge");
+                    expect(lww_value(&r1).as_str() == "two", "lww_val");
+                }
+            };
+        }
+    };
+
+    match actor_id("oa") {
+        Err(_) => {
+            fail("oa");
+        }
+        Ok(oa) => {
+            let mut s = or_set_new(oa);
+            let tag = or_set_add(&mut s, "x");
+            expect(or_set_contains(&s, "x"), "or_has");
+            let removed = or_set_remove(&mut s, "x");
+            expect(removed.size() == 1usize, "or_rm");
+            expect(!or_set_contains(&s, "x"), "or_gone");
+            match actor_id("ob") {
+                Err(_) => {
+                    fail("ob");
+                }
+                Ok(ob) => {
+                    let mut s2 = or_set_new(ob);
+                    expect(or_set_apply_add(&mut s2, "x", &tag), "or_apply_add");
+                    expect(or_set_apply_remove(&mut s2, removed.get(0)), "or_apply_rm");
+                    expect(!or_set_contains(&s2, "x"), "or_sync");
+                }
+            };
+        }
+    };
+
+    match actor_id("ua") {
+        Err(_) => {
+            fail("ua");
+        }
+        Ok(ua) => {
+            let mut udoc = text_new(ua);
+            match text_insert(&mut udoc, 0usize, "αβ") {
+                Err(_) => {
+                    fail("uni_ins");
+                }
+                Ok(uops) => {
+                    expect(uops.size() == 2usize, "uni_ops");
+                    expect(text_value(&udoc).as_str() == "αβ", "uni_val");
+                    match text_delete(&mut udoc, 0usize, 1usize) {
+                        Err(_) => {
+                            fail("uni_del");
+                        }
+                        Ok(_) => {
+                            expect(text_value(&udoc).as_str() == "β", "uni_after");
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    println("crdt_smoke_ok");
+}

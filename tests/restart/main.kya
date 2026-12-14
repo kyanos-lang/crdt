@@ -1,0 +1,121 @@
+//! Restart proof: snapshot + op replay → identical text_value.
+mod std;
+mod crdt;
+
+import crdt::codec::decode_op;
+import crdt::codec::decode_snapshot;
+import crdt::codec::encode_op;
+import crdt::codec::encode_snapshot;
+import crdt::id::actor_id;
+import crdt::text::text_apply;
+import crdt::text::text_delete;
+import crdt::text::text_insert;
+import crdt::text::text_new;
+import crdt::text::text_value;
+import std::io::println;
+import std::str::clone;
+import std::vec::Vec;
+import std::vec::with_capacity;
+
+fn fail(msg: &str) {
+    println(clone(msg) + "_fail");
+    abort();
+}
+
+fn expect(ok: bool, label: &str) {
+    if !ok {
+        fail(label);
+    }
+    println(clone(label) + "_ok");
+}
+
+fn main() -> void {
+    match actor_id("writer") {
+        Err(_) => {
+            fail("writer");
+        }
+        Ok(writer) => {
+            let mut live = text_new(writer);
+            let mut log = with_capacity<string>(8usize);
+            match text_insert(&mut live, 0usize, "ab") {
+                Err(_) => {
+                    fail("ins");
+                }
+                Ok(ops) => {
+                    let mut i: usize = 0usize;
+                    while ops.size() > i {
+                        log.push(encode_op(ops.get(i)));
+                        i = i + 1usize;
+                    }
+                }
+            };
+            match text_delete(&mut live, 1usize, 1usize) {
+                Err(_) => {
+                    fail("del");
+                }
+                Ok(ops) => {
+                    let mut i: usize = 0usize;
+                    while ops.size() > i {
+                        log.push(encode_op(ops.get(i)));
+                        i = i + 1usize;
+                    }
+                }
+            };
+            match text_insert(&mut live, 1usize, "c") {
+                Err(_) => {
+                    fail("ins2");
+                }
+                Ok(ops) => {
+                    let mut i: usize = 0usize;
+                    while ops.size() > i {
+                        log.push(encode_op(ops.get(i)));
+                        i = i + 1usize;
+                    }
+                }
+            };
+            let expected = text_value(&live);
+            expect(expected.as_str() == "ac", "live_val");
+
+            // Path 1: snapshot restart
+            let snap = encode_snapshot(&live);
+            match decode_snapshot(snap.as_str()) {
+                Err(_) => {
+                    fail("snap");
+                }
+                Ok(from_snap) => {
+                    expect(text_value(&from_snap).as_str() == expected.as_str(), "snap_restart");
+                }
+            };
+
+            // Path 2: empty doc + replay op log
+            match actor_id("replayer") {
+                Err(_) => {
+                    fail("replayer");
+                }
+                Ok(replayer) => {
+                    let mut replayed = text_new(replayer);
+                    let n = log.size();
+                    let mut i: usize = 0usize;
+                    while n > i {
+                        match decode_op(log.get(i).as_str()) {
+                            Err(_) => {
+                                fail("decode_log");
+                            }
+                            Ok(op) => {
+                                match text_apply(&mut replayed, &op) {
+                                    Err(_) => {
+                                        fail("apply_log");
+                                    }
+                                    Ok(_) => {}
+                                };
+                            }
+                        };
+                        i = i + 1usize;
+                    }
+                    expect(text_value(&replayed).as_str() == expected.as_str(), "replay_restart");
+                }
+            };
+        }
+    };
+    println("crdt_restart_ok");
+}

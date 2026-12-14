@@ -1,0 +1,61 @@
+//! Last-writer-wins register (string payload).
+
+mod std;
+
+import id::ActorId;
+import id::op_id_lt;
+import id::op_id;
+import std::str::clone;
+
+pub struct LwwRegister {
+    pub value: string,
+    pub ts: i64,
+    pub actor: string,
+}
+
+pub fn lww_new() -> LwwRegister {
+    return LwwRegister {
+        value: clone(""),
+        ts: 0i64,
+        actor: clone(""),
+    };
+}
+
+pub fn lww_new_value(value: &str, actor: ActorId, ts: i64) -> LwwRegister {
+    return LwwRegister {
+        value: clone(value),
+        ts: ts,
+        actor: clone(actor.raw.as_str()),
+    };
+}
+
+/// Set if `(ts, actor)` wins over current stamp. Returns true when updated.
+pub fn lww_set(reg: &mut LwwRegister, value: &str, actor: ActorId, ts: i64) -> bool {
+    let incoming = op_id(ts, actor.raw.as_str());
+    let current = op_id(reg.ts, reg.actor.as_str());
+    if reg.ts == 0i64 && len(reg.actor.as_str()) == 0 {
+        reg.value = clone(value);
+        reg.ts = ts;
+        reg.actor = clone(actor.raw.as_str());
+        return true;
+    }
+    // Winner = greater OpId (not less).
+    if op_id_lt(&current, &incoming) {
+        reg.value = clone(value);
+        reg.ts = ts;
+        reg.actor = clone(actor.raw.as_str());
+        return true;
+    }
+    return false;
+}
+
+pub fn lww_merge(dst: &mut LwwRegister, src: &LwwRegister) -> bool {
+    if src.ts == 0i64 && len(src.actor.as_str()) == 0 {
+        return false;
+    }
+    return lww_set(dst, src.value.as_str(), ActorId { raw: clone(src.actor.as_str()) }, src.ts);
+}
+
+pub fn lww_value(reg: &LwwRegister) -> string {
+    return clone(reg.value.as_str());
+}
