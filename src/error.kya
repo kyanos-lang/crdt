@@ -1,0 +1,103 @@
+//! Typed CRDT errors. Every fallible call returns `Result<T, CrdtError>`.
+
+mod std;
+
+import std::convert::from::From;
+import std::convert::i32_to_string;
+import std::error::Error;
+import std::error::ErrorKind;
+import std::error::SimpleError;
+import std::error::error_new;
+import std::fmt::Buf;
+import std::fmt::Display;
+import std::fmt::write_string;
+import std::str::clone;
+
+/// Invalid argument from the caller.
+pub const ERR_ARG: i32 = 1;
+/// Malformed op / snapshot codec payload.
+pub const ERR_CODEC: i32 = 2;
+/// Index out of visible Unicode-scalar range.
+pub const ERR_INDEX: i32 = 3;
+/// Unknown predecessor / missing causal dependency.
+pub const ERR_CAUSAL: i32 = 4;
+
+pub struct CrdtError {
+    pub code: i32,
+    pub message: string,
+}
+
+pub fn crdt_error(code: i32, message: &str) -> CrdtError {
+    return CrdtError {
+        code: code,
+        message: clone(message),
+    };
+}
+
+pub fn err_arg(message: &str) -> CrdtError {
+    return crdt_error(ERR_ARG, message);
+}
+
+pub fn err_codec(message: &str) -> CrdtError {
+    return crdt_error(ERR_CODEC, message);
+}
+
+pub fn err_index(message: &str) -> CrdtError {
+    return crdt_error(ERR_INDEX, message);
+}
+
+pub fn err_causal(message: &str) -> CrdtError {
+    return crdt_error(ERR_CAUSAL, message);
+}
+
+pub fn describe(e: &CrdtError) -> string {
+    let mut out = clone("crdt:");
+    if e.code == ERR_ARG {
+        out = out + "arg";
+    } else if e.code == ERR_CODEC {
+        out = out + "codec";
+    } else if e.code == ERR_INDEX {
+        out = out + "index";
+    } else if e.code == ERR_CAUSAL {
+        out = out + "causal";
+    } else {
+        out = out + "code" + i32_to_string(e.code);
+    }
+    if (e.message.as_str()) != ("") {
+        out = out + ":" + clone(e.message.as_str());
+    }
+    return out;
+}
+
+impl Display for CrdtError {
+    fn fmt(&self, buf: &mut Buf) {
+        let s = describe(self);
+        write_string(buf, s.as_str());
+    }
+}
+
+impl Error for CrdtError {
+    fn kind(&self) -> ErrorKind {
+        if self.code == ERR_ARG || self.code == ERR_INDEX {
+            return ErrorKind::Invalid();
+        }
+        if self.code == ERR_CODEC {
+            return ErrorKind::Parse();
+        }
+        return ErrorKind::Other();
+    }
+
+    fn code(&self) -> i32 {
+        return self.code;
+    }
+
+    fn message(&self) -> string {
+        return describe(self);
+    }
+}
+
+impl From<CrdtError> for SimpleError {
+    fn from(e: CrdtError) -> SimpleError {
+        return error_new(e.kind(), e.code(), e.message());
+    }
+}

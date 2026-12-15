@@ -1,0 +1,53 @@
+//! Operation payloads for the RGA text CRDT.
+
+mod std;
+
+import id::OpId;
+import id::op_id;
+import id::op_id_eq;
+import std::str::clone;
+
+pub const OP_INSERT: i32 = 1;
+pub const OP_DELETE: i32 = 2;
+
+/// Insert a single Unicode scalar after `pred`, or tombstone `target`.
+pub struct TextOp {
+    pub kind: i32,
+    pub id: OpId,
+    pub pred: OpId,
+    pub target: OpId,
+    pub ch: string,
+}
+
+pub fn text_op_insert(id: OpId, pred: OpId, ch: &str) -> TextOp {
+    return TextOp {
+        kind: OP_INSERT,
+        id: id,
+        pred: pred,
+        target: op_id(0i64, ""),
+        ch: clone(ch),
+    };
+}
+
+pub fn text_op_delete(id: OpId, target: OpId) -> TextOp {
+    return TextOp {
+        kind: OP_DELETE,
+        id: id,
+        pred: op_id(0i64, ""),
+        target: target,
+        ch: clone(""),
+    };
+}
+
+pub fn text_op_eq(a: &TextOp, b: &TextOp) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
+    if !op_id_eq(&a.id, &b.id) {
+        return false;
+    }
+    if a.kind == OP_INSERT {
+        return op_id_eq(&a.pred, &b.pred) && a.ch.as_str() == b.ch.as_str();
+    }
+    return op_id_eq(&a.target, &b.target);
+}

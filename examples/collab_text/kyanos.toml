@@ -1,0 +1,17 @@
+[package]
+name = "collab_text"
+version = "0.1.1"
+entry = "src/main.kya"
+kyanos = "1.0.105"
+
+[layout]
+archetype = "app-service"
+
+# Point `app` at your local checkout or an installed share/pkgs copy.
+[dependencies.app]
+path = "../../../../kyanoslang_org/kapp"
+default-features = false
+features = ["logger", "recovery", "request_id", "error", "session", "helmet", "stream"]
+
+[dependencies.crdt]
+path = "../.."
