@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Observed-remove set of strings.
 
 mod std;
@@ -10,6 +16,7 @@ import std::str::clone;
 import std::vec::Vec;
 import std::vec::with_capacity;
 
+/// Add tag (element + opid).
 struct AddTag {
     elem: string,
     tag: OpId,
@@ -23,6 +30,7 @@ pub struct OrSet {
     removed: Vec<OpId>,
 }
 
+/// Create a new Observed-remove set.
 pub fn or_set_new(actor: ActorId) -> OrSet {
     return OrSet {
         actor: clone(actor.raw.as_str()),
@@ -32,17 +40,20 @@ pub fn or_set_new(actor: ActorId) -> OrSet {
     };
 }
 
+/// Mint a new OpId.
 fn mint(set: &mut OrSet) -> OpId {
     set.clock = set.clock + 1i64;
     return op_id(set.clock, set.actor.as_str());
 }
 
+/// Bump the clock if the counter is greater.
 fn bump(set: &mut OrSet, counter: i64) {
     if counter > set.clock {
         set.clock = counter;
     }
 }
 
+/// Check if a tag has been removed.
 fn tag_removed(set: &OrSet, tag: &OpId) -> bool {
     let n = set.removed.size();
     let mut i: usize = 0usize;
@@ -55,6 +66,7 @@ fn tag_removed(set: &OrSet, tag: &OpId) -> bool {
     return false;
 }
 
+/// Check if an add tag is present.
 fn has_add(set: &OrSet, elem: &str, tag: &OpId) -> bool {
     let n = set.adds.size();
     let mut i: usize = 0usize;
@@ -108,6 +120,7 @@ pub fn or_set_remove(set: &mut OrSet, elem: &str) -> Vec<OpId> {
     return out;
 }
 
+/// Apply a remote remove tag (idempotent).
 pub fn or_set_apply_remove(set: &mut OrSet, tag: &OpId) -> bool {
     bump(set, tag.counter);
     if tag_removed(set, tag) {
@@ -117,6 +130,7 @@ pub fn or_set_apply_remove(set: &mut OrSet, tag: &OpId) -> bool {
     return true;
 }
 
+/// Check if an element is present.
 pub fn or_set_contains(set: &OrSet, elem: &str) -> bool {
     let n = set.adds.size();
     let mut i: usize = 0usize;
@@ -130,6 +144,7 @@ pub fn or_set_contains(set: &OrSet, elem: &str) -> bool {
     return false;
 }
 
+/// Get all unique elements in the set.
 pub fn or_set_values(set: &OrSet) -> Vec<string> {
     let mut out = with_capacity<string>(4usize);
     let n = set.adds.size();

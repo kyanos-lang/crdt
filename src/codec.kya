@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Stable JSON encoding for text ops and snapshots.
 
 mod std;
@@ -23,6 +29,8 @@ import text_op::TextOp;
 import text_op::text_op_delete;
 import text_op::text_op_insert;
 
+/// Encode an OpId.
+/// Helper for encode_op and decode_op.
 fn encode_opid(enc: &mut EncodeSession, key: &str, id: &OpId) {
     enc.nested_begin(key);
     enc.field_i64("c", id.counter);
@@ -30,6 +38,8 @@ fn encode_opid(enc: &mut EncodeSession, key: &str, id: &OpId) {
     enc.nested_end();
 }
 
+/// Decode an OpId.
+/// Helper for encode_op and decode_op.
 fn decode_opid(v: &JsonValue, key: &str) -> Result<OpId, CrdtError> {
     if !v.has(key) {
         let bad: Result<OpId, CrdtError> = Result::Err(err_codec("missing opid"));
@@ -57,6 +67,8 @@ fn decode_opid(v: &JsonValue, key: &str) -> Result<OpId, CrdtError> {
     };
 }
 
+/// Encode a TextOp.
+/// Helper for encode_snapshot and decode_snapshot.
 pub fn encode_op(op: &TextOp) -> string {
     let mut enc = EncodeSession::open();
     if op.kind == OP_INSERT {
@@ -72,6 +84,8 @@ pub fn encode_op(op: &TextOp) -> string {
     return enc.finish();
 }
 
+/// Decode a TextOp.
+/// Helper for encode_snapshot and decode_snapshot.
 pub fn decode_op(raw: &str) -> Result<TextOp, CrdtError> {
     match json_parse(raw) {
         Err(_) => {
@@ -178,6 +192,8 @@ pub fn encode_snapshot(doc: &Text) -> string {
     return out;
 }
 
+/// Decode a snapshot.
+/// Rebuilds via text_apply so no JSON string views are retained in the doc.
 pub fn decode_snapshot(raw: &str) -> Result<Text, CrdtError> {
     let mut lines = with_capacity<string>(4usize);
     let n = len(raw);

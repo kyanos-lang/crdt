@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Actor and operation identifiers with Lamport-style counters.
 
 mod std;
@@ -30,10 +36,12 @@ pub fn root_op_id() -> OpId {
     };
 }
 
+/// Check if an OpId is the root op id.
 pub fn is_root(id: &OpId) -> bool {
     return id.counter == 0i64 && len(id.actor.as_str()) == 0;
 }
 
+/// Create an ActorId from a string.
 pub fn actor_id(raw: &str) -> Result<ActorId, CrdtError> {
     if len(raw) == 0 {
         let bad: Result<ActorId, CrdtError> = Result::Err(err_arg("empty actor"));
@@ -43,6 +51,7 @@ pub fn actor_id(raw: &str) -> Result<ActorId, CrdtError> {
     return ok;
 }
 
+/// Create an OpId from a counter and actor.
 pub fn op_id(counter: i64, actor: &str) -> OpId {
     return OpId {
         counter: counter,
@@ -50,6 +59,7 @@ pub fn op_id(counter: i64, actor: &str) -> OpId {
     };
 }
 
+/// Check if two OpIds are equal.
 pub fn op_id_eq(a: &OpId, b: &OpId) -> bool {
     return a.counter == b.counter && a.actor.as_str() == b.actor.as_str();
 }
@@ -65,6 +75,7 @@ pub fn op_id_lt(a: &OpId, b: &OpId) -> bool {
     return lt(a.actor.as_str(), b.actor.as_str());
 }
 
+/// Produce a `counter@actor` key for an OpId.
 pub fn op_id_key(id: &OpId) -> string {
     return i64_to_string(id.counter) + "@" + clone(id.actor.as_str());
 }

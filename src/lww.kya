@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Last-writer-wins register (string payload).
 
 mod std;
@@ -7,12 +13,14 @@ import id::op_id_lt;
 import id::op_id;
 import std::str::clone;
 
+/// Last-writer-wins register (string payload).
 pub struct LwwRegister {
     pub value: string,
     pub ts: i64,
     pub actor: string,
 }
 
+/// Create a new LwwRegister.
 pub fn lww_new() -> LwwRegister {
     return LwwRegister {
         value: clone(""),
@@ -21,6 +29,7 @@ pub fn lww_new() -> LwwRegister {
     };
 }
 
+/// Create a new LwwRegister with a value, actor, and timestamp.
 pub fn lww_new_value(value: &str, actor: ActorId, ts: i64) -> LwwRegister {
     return LwwRegister {
         value: clone(value),
@@ -49,6 +58,7 @@ pub fn lww_set(reg: &mut LwwRegister, value: &str, actor: ActorId, ts: i64) -> b
     return false;
 }
 
+/// Merge two LwwRegisters.
 pub fn lww_merge(dst: &mut LwwRegister, src: &LwwRegister) -> bool {
     if src.ts == 0i64 && len(src.actor.as_str()) == 0 {
         return false;
@@ -56,6 +66,7 @@ pub fn lww_merge(dst: &mut LwwRegister, src: &LwwRegister) -> bool {
     return lww_set(dst, src.value.as_str(), ActorId { raw: clone(src.actor.as_str()) }, src.ts);
 }
 
+/// Get the value of an LwwRegister.
 pub fn lww_value(reg: &LwwRegister) -> string {
     return clone(reg.value.as_str());
 }

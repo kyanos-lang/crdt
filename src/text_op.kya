@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Operation payloads for the RGA text CRDT.
 
 mod std;
@@ -19,6 +25,7 @@ pub struct TextOp {
     pub ch: string,
 }
 
+/// Insert a single Unicode scalar after `pred`, or tombstone `target`.
 pub fn text_op_insert(id: OpId, pred: OpId, ch: &str) -> TextOp {
     return TextOp {
         kind: OP_INSERT,
@@ -29,6 +36,7 @@ pub fn text_op_insert(id: OpId, pred: OpId, ch: &str) -> TextOp {
     };
 }
 
+/// Delete a single Unicode scalar at `target`.
 pub fn text_op_delete(id: OpId, target: OpId) -> TextOp {
     return TextOp {
         kind: OP_DELETE,
@@ -39,6 +47,7 @@ pub fn text_op_delete(id: OpId, target: OpId) -> TextOp {
     };
 }
 
+/// Check if two TextOps are equal.
 pub fn text_op_eq(a: &TextOp, b: &TextOp) -> bool {
     if a.kind != b.kind {
         return false;

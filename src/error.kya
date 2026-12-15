@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Typed CRDT errors. Every fallible call returns `Result<T, CrdtError>`.
 
 mod std;
@@ -22,11 +28,15 @@ pub const ERR_INDEX: i32 = 3;
 /// Unknown predecessor / missing causal dependency.
 pub const ERR_CAUSAL: i32 = 4;
 
+/// Typed CRDT error.
+/// Every fallible call returns `Result<T, CrdtError>`.
+/// Example: `Result<TextOp, CrdtError>`.
 pub struct CrdtError {
     pub code: i32,
     pub message: string,
 }
 
+/// Create a new CRDT error.
 pub fn crdt_error(code: i32, message: &str) -> CrdtError {
     return CrdtError {
         code: code,
@@ -34,22 +44,27 @@ pub fn crdt_error(code: i32, message: &str) -> CrdtError {
     };
 }
 
+/// Invalid argument from the caller.
 pub fn err_arg(message: &str) -> CrdtError {
     return crdt_error(ERR_ARG, message);
 }
 
+/// Malformed op / snapshot codec payload.
 pub fn err_codec(message: &str) -> CrdtError {
     return crdt_error(ERR_CODEC, message);
 }
 
+/// Index out of visible Unicode-scalar range.
 pub fn err_index(message: &str) -> CrdtError {
     return crdt_error(ERR_INDEX, message);
 }
 
+/// Unknown predecessor / missing causal dependency.
 pub fn err_causal(message: &str) -> CrdtError {
     return crdt_error(ERR_CAUSAL, message);
 }
 
+/// Describe a CRDT error.
 pub fn describe(e: &CrdtError) -> string {
     let mut out = clone("crdt:");
     if e.code == ERR_ARG {
@@ -69,6 +84,8 @@ pub fn describe(e: &CrdtError) -> string {
     return out;
 }
 
+/// Implement the `Display` trait for `CrdtError`.
+/// Formats the error as "crdt:<code>[:<message>]".
 impl Display for CrdtError {
     fn fmt(&self, buf: &mut Buf) {
         let s = describe(self);
@@ -76,6 +93,7 @@ impl Display for CrdtError {
     }
 }
 
+/// Implement the `Error` trait for `CrdtError`.
 impl Error for CrdtError {
     fn kind(&self) -> ErrorKind {
         if self.code == ERR_ARG || self.code == ERR_INDEX {
@@ -96,6 +114,7 @@ impl Error for CrdtError {
     }
 }
 
+/// Implement the `From` trait for `CrdtError` to `SimpleError`.
 impl From<CrdtError> for SimpleError {
     fn from(e: CrdtError) -> SimpleError {
         return error_new(e.kind(), e.code(), e.message());

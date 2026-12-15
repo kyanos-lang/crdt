@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Kyanos Language Foundation (KLF) Authors. All rights reserved.
+ * Licensed under either of Apache License 2.0 or MIT, at your option. Licenses are located in the root folder.
+ * https://kyanoslang.org
+ */
+
 //! Operation-based RGA collaborative text (Unicode scalar indices).
 
 mod std;
@@ -43,6 +49,7 @@ pub struct Text {
     pending_tomb: Vec<OpId>,
 }
 
+/// Create a new Text document.
 pub fn text_new(actor: ActorId) -> Text {
     return Text {
         actor: clone(actor.raw.as_str()),
@@ -54,17 +61,20 @@ pub fn text_new(actor: ActorId) -> Text {
     };
 }
 
+/// Mint a new OpId.
 fn mint(doc: &mut Text) -> OpId {
     doc.clock = doc.clock + 1i64;
     return op_id(doc.clock, doc.actor.as_str());
 }
 
+/// Bump the clock if the counter is greater.
 fn bump_clock(doc: &mut Text, counter: i64) {
     if counter > doc.clock {
         doc.clock = counter;
     }
 }
 
+/// Find a node by OpId.
 fn find_node(doc: &Text, id: &OpId) -> i32 {
     let n = doc.nodes.size();
     let mut i: usize = 0usize;
@@ -78,6 +88,7 @@ fn find_node(doc: &Text, id: &OpId) -> i32 {
     return -1;
 }
 
+/// Check if a delete has been seen.
 fn has_delete(doc: &Text, id: &OpId) -> bool {
     let n = doc.seen_delete.size();
     let mut i: usize = 0usize;
@@ -90,6 +101,7 @@ fn has_delete(doc: &Text, id: &OpId) -> bool {
     return false;
 }
 
+/// Check if a pending tombstone is present.
 fn has_pending_tomb(doc: &Text, id: &OpId) -> bool {
     let n = doc.pending_tomb.size();
     let mut i: usize = 0usize;
@@ -102,6 +114,7 @@ fn has_pending_tomb(doc: &Text, id: &OpId) -> bool {
     return false;
 }
 
+/// Clone a TextOp.
 fn clone_op(op: &TextOp) -> TextOp {
     if op.kind == OP_INSERT {
         return text_op_insert(
@@ -116,6 +129,7 @@ fn clone_op(op: &TextOp) -> TextOp {
     );
 }
 
+/// Get the children of a node by predecessor OpId.
 fn children_of(doc: &Text, pred: &OpId) -> Vec<usize> {
     let mut idxs = with_capacity<usize>(4usize);
     let n = doc.nodes.size();
@@ -150,6 +164,7 @@ fn children_of(doc: &Text, pred: &OpId) -> Vec<usize> {
     return idxs;
 }
 
+/// Get the visible indices of a Text document.
 fn visible_indices(doc: &Text) -> Vec<usize> {
     // Preorder: visit node, then children left-to-right (stack pushes reverse).
     // Stack holds node indices; -1 is the virtual root.
@@ -179,6 +194,7 @@ fn visible_indices(doc: &Text) -> Vec<usize> {
     return out;
 }
 
+/// Get the Unicode scalar at a byte offset.
 fn scalar_at(s: &str, byte_off: usize) -> Result<string, CrdtError> {
     let d = decode_rune_str(s, byte_off);
     if d.size <= 0 {
@@ -190,6 +206,7 @@ fn scalar_at(s: &str, byte_off: usize) -> Result<string, CrdtError> {
     return ok;
 }
 
+/// Get the next byte offset for the next Unicode scalar.
 fn next_scalar_off(s: &str, byte_off: usize) -> Result<usize, CrdtError> {
     let d = decode_rune_str(s, byte_off);
     if d.size <= 0 {
@@ -200,6 +217,7 @@ fn next_scalar_off(s: &str, byte_off: usize) -> Result<usize, CrdtError> {
     return ok;
 }
 
+/// Mark a node as deleted.
 fn mark_deleted(doc: &mut Text, idx: i32) {
     let cur = doc.nodes.get(idx as usize);
     doc.nodes.set(
@@ -213,6 +231,7 @@ fn mark_deleted(doc: &mut Text, idx: i32) {
     );
 }
 
+/// Drain pending operations.
 fn drain_pending(doc: &mut Text) {
     let mut guard: i32 = 0;
     while guard < 64 {
@@ -295,6 +314,7 @@ pub fn text_len(doc: &Text) -> usize {
     return visible_indices(doc).size();
 }
 
+/// Get the visible Unicode-scalar value of a Text document.
 pub fn text_value(doc: &Text) -> string {
     let vis = visible_indices(doc);
     let mut out = clone("");
@@ -332,6 +352,7 @@ pub fn text_apply(doc: &mut Text, op: &TextOp) -> Result<bool, CrdtError> {
     };
 }
 
+/// Insert a Unicode scalar at `index`.
 pub fn text_insert(doc: &mut Text, index: usize, value: &str) -> Result<Vec<TextOp>, CrdtError> {
     let vis = visible_indices(doc);
     if index > vis.size() {
@@ -385,6 +406,7 @@ pub fn text_insert(doc: &mut Text, index: usize, value: &str) -> Result<Vec<Text
     return ok;
 }
 
+/// Delete a range of Unicode scalars at `index` and `count`.
 pub fn text_delete(doc: &mut Text, index: usize, count: usize) -> Result<Vec<TextOp>, CrdtError> {
     let vis = visible_indices(doc);
     if count == 0usize {
@@ -419,6 +441,7 @@ pub fn text_delete(doc: &mut Text, index: usize, count: usize) -> Result<Vec<Tex
     return ok;
 }
 
+/// Create a new Text document from a snapshot.
 pub fn text_from_snapshot(actor: ActorId, clock: i64, nodes: Vec<RgaNode>) -> Text {
     let mut max_clock = clock;
     let n = nodes.size();
@@ -440,6 +463,7 @@ pub fn text_from_snapshot(actor: ActorId, clock: i64, nodes: Vec<RgaNode>) -> Te
     };
 }
 
+/// Create a new RgaNode.
 pub fn node_new(id: OpId, pred: OpId, ch: &str, deleted: bool) -> RgaNode {
     return RgaNode {
         id: id,
